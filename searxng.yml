@@ -1,0 +1,4 @@
+# Settings for SearXNG: its defaults, plus the JSON answers that ferret-mcp reads.
+use_default_settings: true
+search:
+  formats: [html, json]

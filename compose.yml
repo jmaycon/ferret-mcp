@@ -1,0 +1,51 @@
+# ferret-mcp with its own SearXNG and Postgres. Secrets and changes go into .env next to this file.
+services:
+  ferret:
+    image: jmaycon/ferret-mcp:${FERRET_VERSION:-latest}
+    restart: unless-stopped
+    ports: ["${FERRET_BIND:-127.0.0.1}:${FERRET_PORT:-8737}:8737"]
+    environment:
+      FERRET_TOKEN: ${FERRET_TOKEN:?set it in .env}
+      FERRET_SEARXNG: http://searxng:8080
+      FERRET_DATABASE: host=postgres dbname=ferret user=ferret password=${POSTGRES_PASSWORD:?set it in .env}
+      FERRET_HOUR: ${FERRET_HOUR:-30}
+      FERRET_DAY: ${FERRET_DAY:-200}
+      FERRET_RESULTS: ${FERRET_RESULTS:-8}
+      FERRET_PASSAGES: ${FERRET_PASSAGES:-4}
+      FERRET_SEARCH_HOURS: ${FERRET_SEARCH_HOURS:-24}
+      FERRET_PAGE_DAYS: ${FERRET_PAGE_DAYS:-7}
+      FERRET_ENGINES: ${FERRET_ENGINES:-}
+      FERRET_DISCUSSIONS: ${FERRET_DISCUSSIONS:-hackernews,stackoverflow,github}
+      FERRET_LANGUAGE: ${FERRET_LANGUAGE:-}
+      FERRET_LOG: ${FERRET_LOG:-warn,ferret_mcp=info}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/ferret-mcp", "--health"]
+      interval: 30s
+      start_period: 10s
+    depends_on:
+      postgres: { condition: service_healthy }
+      searxng: { condition: service_started }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  searxng:
+    image: searxng/searxng:${SEARXNG_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set it in .env}
+    volumes: ["./searxng.yml:/etc/searxng/settings.yml:ro"]
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ferret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ferret"]
+      interval: 5s
+
+volumes:
+  postgres:

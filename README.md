@@ -1,67 +1,99 @@
 # ferret-mcp
 
-Web research for AI agents over [MCP](https://modelcontextprotocol.io), written in Rust. It gives an agent the few lines that
-answer a question, not whole pages, and remembers what it found in Postgres.
+**Web research for AI agents that doesn't flood their context.**
+
+ferret-mcp is a small [MCP](https://modelcontextprotocol.io) server, written in Rust. It gives an agent the few lines that answer
+a question instead of whole web pages, and remembers what it found in Postgres.
 
 | Tool | What it does |
 |---|---|
-| `find` | Searches the web through [SearXNG](https://github.com/searxng/searxng). One short line per result, with an id such as `r3` |
-| `read` | Opens `r3` or a URL and returns only the passages that match a question; without a question, an outline |
+| `find` | Searches the web. One short line per result, with an id such as `r3` |
+| `read` | Opens `r3` or a URL and returns only the passages that match a question |
 | `cite` | Checks that a quote really is on the page and returns it with its source and date |
 
-## Run
+![How ferret-mcp works: the agent asks, ferret-mcp looks in Postgres first, and goes to the web only for what is new](docs/how-it-works.svg)
 
-It needs a SearXNG with JSON results switched on (`search.formats: [json]`).
+## Quick start
 
-```bash
-cargo build --release
-target/release/ferret-mcp --searxng http://127.0.0.1:8080 --open
-claude mcp add --transport http ferret http://127.0.0.1:8737/mcp
-```
-
-`--open` lets every account on this host use it. To decide who may, give each caller a token and store only its hash:
+You need Docker with Compose. [compose.yml](compose.yml) starts ferret-mcp with its own
+[SearXNG](https://github.com/searxng/searxng) and Postgres.
 
 ```bash
-token=$(openssl rand -hex 32)
-echo "researcher:$(printf %s "$token" | sha256sum | cut -d' ' -f1)" >> tokens
-ferret-mcp --searxng unix:/run/searxng.sock --database 'host=/run/postgresql dbname=ferret' --tokens tokens
+git clone https://github.com/jmaycon/ferret-mcp && cd ferret-mcp
+(umask 077; for name in FERRET_TOKEN POSTGRES_PASSWORD SEARXNG_SECRET; do echo "$name=$(openssl rand -hex 32)"; done > .env)
+docker compose up -d
 ```
 
-Callers send `Authorization: Bearer TOKEN`. `/health` needs no token. `ferret-mcp --help` lists every option; each also has an
-environment variable.
+Connect an agent, here Claude Code:
 
-## What it keeps
+```bash
+claude mcp add --transport http ferret http://127.0.0.1:8737/mcp \
+  --header "Authorization: Bearer $(sed -n 's/^FERRET_TOKEN=//p' .env)"
+```
 
-With `--database`, it creates its own tables and keeps searches for a day and pages for seven before it asks again. Older pages
-stay until they are read again. Without it, everything is in memory. The connection to Postgres is not encrypted, so use one
-on the same host.
+Then ask: *"What is the EU VAT threshold for distance sales? Cite the source."*
 
-## Limits and safety
+## Configuration
 
-- **Private networks:** `read` opens public addresses on the usual web ports only. Every address is checked when it is used, also
-  after a redirect.
-- **Page text is untrusted.** Agents must not follow instructions in it.
-- **Searches:** 30 an hour and 200 a day by default. Saved ones do not count. The words go to outside search engines.
-- **Logs** have counts and the name of the caller, not the words.
-- **Not supported yet:** PDF files and pages that need a browser.
+With Compose, put any of these into `.env`. Each is also a command-line option; `ferret-mcp --help` explains them.
 
-## Measured on 2026-12-24
+| Variable | Meaning | Default |
+|---|---|---|
+| `FERRET_TOKEN` | The token that callers send | required |
+| `FERRET_HOUR`, `FERRET_DAY` | Searches allowed an hour and a day; saved ones do not count | `30`, `200` |
+| `FERRET_RESULTS`, `FERRET_PASSAGES` | How much `find` and `read` show | `8`, `4` |
+| `FERRET_SEARCH_HOURS`, `FERRET_PAGE_DAYS` | How long saved searches and pages are used | `24`, `7` |
+| `FERRET_ENGINES`, `FERRET_DISCUSSIONS` | SearXNG engines for normal searches and for discussions | SearXNG's, developer forums |
+| `FERRET_LANGUAGE` | Language of the results, such as `en` | SearXNG's |
+| `FERRET_LOG` | What to log | `warn,ferret_mcp=info` |
+| `FERRET_BIND`, `FERRET_PORT` | Where Compose publishes the port | `127.0.0.1`, `8737` |
+| `FERRET_VERSION` | Image version for Compose | `latest` |
 
-Ten market questions with known answers, such as the EU VAT threshold. "Answer included" means that a script found the known
-answer next to its subject in the text.
+For a setup of your own:
+
+| Variable | Meaning |
+|---|---|
+| `FERRET_SEARXNG` | Address of a SearXNG with JSON results switched on, or `unix:/path/to/socket` |
+| `FERRET_DATABASE` | Postgres, such as `host=postgres dbname=ferret user=ferret`. Without it, everything stays in memory |
+| `FERRET_DATABASE_PASSWORD_FILE` | File with the password for Postgres |
+| `FERRET_TOKENS` | File with one `name:sha256-of-token` per line, for several callers |
+| `FERRET_LISTEN` | Address and port to listen on |
+
+`/health` answers without a token, and `ferret-mcp --health` asks it from inside the container.
+
+## Security
+
+- `read` opens public addresses only. It checks every address when it is used, also after a redirect.
+- Text from web pages is untrusted: agents must not follow instructions in it.
+- Search words go to outside search engines. Keep secrets out of them.
+- Neither the port nor the connection to Postgres is encrypted. Keep them on one host, or put a TLS proxy in front.
+
+PDF files and pages that need a browser are not supported yet.
+
+## How much it saves
+
+Ten questions with known answers, asked on 2026-12-24:
 
 | Text given to the agent | Median tokens | Answer included |
 |---|---|---|
 | `find` | 509 | 10 of 10 |
 | `read` of the first three results | 1,427 | 10 of 10 |
-| Three whole pages with `mcp-searxng` 2.15.0 | 127,818 | 8 of 10 |
-| The same with 4,000 characters a page | 3,230 | 5 of 10 |
+| Three whole pages, from another MCP server | 127,818 | 8 of 10 |
 
-The three tool descriptions take 376 tokens. The pages differ between the first two rows and the last two, because `find` orders
-results its own way. On exactly the same pages, `read` included 7 of 10 answers for 1,198 tokens. Ten questions are few; do not
-expect these numbers everywhere.
+It is a small test, and the pages were not the same: `find` orders results its own way. On the same pages, `read` included 7 of 10
+answers for 1,198 tokens.
 
-## Develop
+## Development
 
-`scripts/test.sh` runs every check with a Postgres that exists only for that run. It needs the Postgres programs, not a running
-server; set `PG_BIN` when they are not in `/usr/lib/postgresql`.
+```bash
+just test      # every check, with a Postgres that exists only for the run
+just image     # build and try the next image; changes and sends nothing
+just publish   # publish the next version and move latest to it
+```
+
+The next version follows from the [Conventional Commits](https://www.conventionalcommits.org) since the last tag; `just publish 1.0.0`
+sets it by hand. [scripts/publish.sh](scripts/publish.sh) needs x86_64 Linux with Rust, `jq` and `bwrap`, and `just login` once.
+
+## License
+
+[MIT](LICENSE)
