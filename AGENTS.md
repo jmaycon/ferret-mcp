@@ -4,4 +4,4 @@
 - `read` must never reach a private address. Keep the check where the address is used, not before.
 - Never log queries, page text or tokens.
 - The image is public. Never put credentials, personal details or paths of a machine in the code, the history or the image.
-- Only the owner runs `just login` and `just publish`.
+- Only the owner runs `just publish`.

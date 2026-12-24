@@ -16,16 +16,10 @@ if [[ -z $dry ]]; then
     [[ $(git branch --show-current) == main ]] || die 'Publish from main.'
     git fetch -q --tags origin main
     git merge-base --is-ancestor FETCH_HEAD HEAD || die 'GitHub has newer commits. Run: git pull --ff-only'
-    [[ $image != docker.io/* ]] || jq -e '.auths["https://index.docker.io/v1/"]' "${DOCKER_CONFIG:-$HOME/.docker}/config.json" > /dev/null 2>&1 ||
-        die 'Not signed in to Docker Hub. Run: just login'
 fi
 gitleaks=$(command -v gitleaks || echo "$HOME/.local/bin/gitleaks")
 [[ -x $gitleaks ]] || die 'Install gitleaks: it looks for secrets before anything becomes public.'
 "$gitleaks" git --no-banner --redact=100 . > /dev/null 2>&1 || die 'gitleaks found a possible secret. Run: gitleaks git -v --redact=100 .'
-get_crane
-version=$(bash scripts/version.sh "${1:-}")
-echo "Version $version"
-
 work=$(mktemp -d)
 registry=
 finish() {
@@ -35,6 +29,21 @@ finish() {
 }
 trap finish EXIT
 
+get_crane
+if [[ -z $dry && $image == docker.io/* ]]; then
+    # The token lives in a private folder that disappears at the end.
+    [[ -t 0 ]] || die 'Run this in a terminal: it asks for the Docker Hub token.'
+    export DOCKER_CONFIG=$work/docker
+    echo 'Docker Hub access token of jmaycon, with "Read & Write": https://app.docker.com/settings/personal-access-tokens'
+    read -rsp 'Token (it stays hidden): ' token
+    echo
+    [[ -n $token ]] || die 'Nothing entered.'
+    printf %s "$token" | "$crane" auth login docker.io -u jmaycon --password-stdin 2> /dev/null
+    unset token
+fi
+version=$(bash scripts/version.sh "${1:-}")
+echo "Version $version"
+
 # A published version is never replaced.
 if [[ -z $dry ]] && "$crane" digest "$image:$version" > /dev/null 2> "$work/error"; then
     [[ $(git rev-parse -q --verify "v$version^{commit}") == $(git rev-parse HEAD) ]] || die "$image:$version exists already."
@@ -43,6 +52,7 @@ if [[ -z $dry ]] && "$crane" digest "$image:$version" > /dev/null 2> "$work/erro
     echo "Nothing new: $image:$version is published."
     exit
 fi
+! grep -qsiE 'unauthorized|incorrect username or password' "$work/error" || die 'Docker Hub did not accept the token. Nothing was published.'
 [[ -n $dry ]] || grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN' "$work/error" || die "Cannot ask the registry: $(tail -1 "$work/error")"
 
 sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
