@@ -92,7 +92,7 @@ just publish   # publish the next version and move latest to it
 ```
 
 The next version follows from the [Conventional Commits](https://www.conventionalcommits.org) since the last tag; `just publish 1.0.0`
-sets it by hand. [scripts/publish.sh](scripts/publish.sh) needs x86_64 Linux with Rust, `jq` and `bwrap`, and `just login` once.
+sets it by hand. [scripts/publish.sh](scripts/publish.sh) needs x86_64 Linux with Rust, `jq`, `bwrap` and `gitleaks`, and `just login` once.
 
 ## License
 

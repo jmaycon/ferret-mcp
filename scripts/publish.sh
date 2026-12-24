@@ -19,6 +19,9 @@ if [[ -z $dry ]]; then
     [[ $image != docker.io/* ]] || jq -e '.auths["https://index.docker.io/v1/"]' "${DOCKER_CONFIG:-$HOME/.docker}/config.json" > /dev/null 2>&1 ||
         die 'Not signed in to Docker Hub. Run: just login'
 fi
+gitleaks=$(command -v gitleaks || echo "$HOME/.local/bin/gitleaks")
+[[ -x $gitleaks ]] || die 'Install gitleaks: it looks for secrets before anything becomes public.'
+"$gitleaks" git --no-banner --redact=100 . > /dev/null 2>&1 || die 'gitleaks found a possible secret. Run: gitleaks git -v --redact=100 .'
 get_crane
 version=$(bash scripts/version.sh "${1:-}")
 echo "Version $version"
