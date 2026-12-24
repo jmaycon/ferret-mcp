@@ -1,0 +1,5 @@
+- Run `scripts/test.sh` before every push.
+- Use [Conventional Commits](https://www.conventionalcommits.org): `feat:`, `fix:`, `test:`, `docs:`, `build:`, `chore:`.
+- Tool names, descriptions and answers cost every agent tokens. Keep them short; a test limits their size.
+- `read` must never reach a private address. Keep the check where the address is used, not before.
+- Never log queries, page text or tokens.
