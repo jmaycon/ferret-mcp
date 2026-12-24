@@ -72,16 +72,16 @@ PDF files and pages that need a browser are not supported yet.
 
 ## How much it saves
 
-Ten questions with known answers, asked on 2026-12-24:
+The baseline is the full text of a page, without menus and markup: what an agent would read without `read`. Both rows are about the
+same 26 pages, which `find` returned for ten factual questions on 2026-12-24.
 
-| Text given to the agent | Median tokens | Answer included |
-|---|---|---|
-| `find` | 509 | 10 of 10 |
-| `read` of the first three results | 1,427 | 10 of 10 |
-| Three whole pages, from another MCP server | 127,818 | 8 of 10 |
+| Text given to the agent, per question | Median tokens | Range | Known answer included |
+|---|---|---|---|
+| Full text of the pages (baseline) | 6,716 | 790 to 22,642 | 10 of 10 |
+| What `read` returned from them | 1,406 | 544 to 1,629 | 10 of 10 |
 
-It is a small test, and the pages were not the same: `find` orders results its own way. On the same pages, `read` included 7 of 10
-answers for 1,198 tokens.
+That is about 80% less for the typical question. The longer the pages, the more it saves; on short ones it saves little. Ten
+questions are a small test, counted with the `o200k_base` tokenizer.
 
 ## Development
 
