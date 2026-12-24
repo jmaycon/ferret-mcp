@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{rank, shorten};
 
 /// How many results are kept for one search.
-const KEEP: usize = 20;
+pub const KEEP: usize = 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -50,15 +50,23 @@ struct Item {
     content: Option<String>,
 }
 
+/// What to ask SearXNG for. Empty means that SearXNG decides.
+#[derive(Clone, Default)]
+pub struct Choice {
+    pub engines: String,
+    pub discussions: String,
+    pub language: String,
+}
+
 pub struct Searxng {
     client: Client,
     url: Url,
-    discussions: String,
+    choice: Choice,
 }
 
 impl Searxng {
     /// `address` is http://… or unix:/path/to/socket.
-    pub fn new(address: &str, discussions: String) -> anyhow::Result<Self> {
+    pub fn new(address: &str, choice: Choice) -> anyhow::Result<Self> {
         let mut client = Client::builder().no_proxy().timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none());
         let url = match address.strip_prefix("unix:") {
             Some(path) => {
@@ -68,13 +76,16 @@ impl Searxng {
             None => address,
         };
         let url: Url = format!("{}/", url.trim_end_matches('/')).parse().context("the SearXNG address is not valid")?;
-        Ok(Self { client: client.build()?, url: url.join("search")?, discussions })
+        Ok(Self { client: client.build()?, url: url.join("search")?, choice })
     }
 
     pub async fn search(&self, query: &str, kind: Kind, now: i64) -> anyhow::Result<Found> {
         let mut request = self.client.get(self.url.clone()).query(&[("q", query), ("format", "json")]);
-        if kind == Kind::Discussions {
-            request = request.query(&[("engines", &self.discussions)]);
+        let engines = if kind == Kind::Discussions { &self.choice.discussions } else { &self.choice.engines };
+        for (name, value) in [("engines", engines), ("language", &self.choice.language)] {
+            if !value.is_empty() {
+                request = request.query(&[(name, value)]);
+            }
         }
         let answer: Answer = request.send().await?.error_for_status()?.json().await?;
         Ok(clean(query, answer, now))

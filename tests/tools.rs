@@ -17,8 +17,8 @@ use ferret_mcp::{
     fetch::Fetcher,
     now,
     page::Page,
-    search::Searxng,
-    server::{Ferret, Inner, Tokens, router},
+    search::{Choice, Searxng},
+    server::{Ferret, Inner, Shape, Tokens, router},
     store::{Limits, Store},
 };
 use serde_json::{Value, json};
@@ -79,8 +79,9 @@ struct Agent {
 impl Agent {
     async fn new(store: Store, base: &str, hour: i64) -> Self {
         let ferret = Ferret(Arc::new(Inner {
+            shape: Shape::default(),
             store,
-            searxng: Searxng::new(base, "forum".into()).unwrap(),
+            searxng: Searxng::new(base, Choice { discussions: "forum".into(), ..Default::default() }).unwrap(),
             fetcher: Fetcher::allowing_private().unwrap(),
             limits: Limits { hour, day: 100 },
             readers: Semaphore::new(2),
@@ -234,4 +235,24 @@ async fn only_a_known_token_gets_in_and_the_tools_stay_small() {
     assert_eq!(names, ["cite", "find", "read"]);
     let size = tools.to_string().len();
     assert!(size < 2200, "every agent pays for these {size} characters in every session: {tools}");
+}
+
+#[tokio::test]
+async fn other_host_names_work_with_tokens_only() {
+    let (_, base) = web().await;
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    for (tokens, expected) in [(Some(Tokens::parse(HASH).unwrap()), 200), (None, 403)] {
+        let ferret = Ferret(Arc::new(Inner {
+            shape: Shape::default(),
+            store: Store::memory(),
+            searxng: Searxng::new(&base, Choice { discussions: "forum".into(), ..Default::default() }).unwrap(),
+            fetcher: Fetcher::new().unwrap(),
+            limits: Limits { hour: 1, day: 1 },
+            readers: Semaphore::new(1),
+        }));
+        let url = serve(router(ferret, tokens, CancellationToken::new())).await;
+        let request = reqwest::Client::new().post(format!("{url}/mcp")).bearer_auth(TOKEN).header("host", "ferret:8737");
+        let answer = request.header("accept", "application/json, text/event-stream").header("mcp-protocol-version", "2025-06-18").json(&body);
+        assert_eq!(answer.send().await.unwrap().status(), expected);
+    }
 }

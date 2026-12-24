@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Token-efficient web research for AI agents over MCP: find, read and cite, backed by SearXNG and Postgres"
+license = "MIT"
 repository = "https://github.com/jmaycon/ferret-mcp"
 publish = false
 

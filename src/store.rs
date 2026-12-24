@@ -47,7 +47,11 @@ impl Store {
 
     /// The connection is not encrypted, so the database should be on this host.
     pub async fn postgres(url: &str) -> Result<Self> {
-        let pool = Pool::builder(Manager::new(url.parse().context("the database address is not valid")?, NoTls))
+        Self::connect(url.parse().context("the database address is not valid")?).await
+    }
+
+    pub async fn connect(config: tokio_postgres::Config) -> Result<Self> {
+        let pool = Pool::builder(Manager::new(config, NoTls))
             .max_size(8)
             .runtime(Runtime::Tokio1)
             .wait_timeout(Some(std::time::Duration::from_secs(10)))

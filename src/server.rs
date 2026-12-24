@@ -34,14 +34,25 @@ use crate::{
 };
 
 const DAY: i64 = 86400;
-/// Older answers are fetched again.
-const SEARCH_AGE: i64 = DAY;
-const PAGE_AGE: i64 = 7 * DAY;
-const SHOWN: usize = 8;
-const PASSAGES: usize = 4;
 const START: usize = 1500;
 
+/// How much an answer contains, and how many seconds a saved one is used.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    pub results: usize,
+    pub passages: usize,
+    pub search_age: i64,
+    pub page_age: i64,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Self { results: 8, passages: 4, search_age: DAY, page_age: 7 * DAY }
+    }
+}
+
 pub struct Inner {
+    pub shape: Shape,
     pub store: Store,
     pub searxng: Searxng,
     pub fetcher: Fetcher,
@@ -106,7 +117,7 @@ impl Ferret {
         }
         let (it, now) = (&self.0, now());
         let key = format!("{kind:?} {}", query.to_lowercase());
-        let saved = if fresh { None } else { it.store.search(&key, now - SEARCH_AGE).await.map_err(internal)? };
+        let saved = if fresh { None } else { it.store.search(&key, now - it.shape.search_age).await.map_err(internal)? };
         let hit = saved.is_some();
         let found = match saved {
             Some(found) => found,
@@ -138,7 +149,7 @@ impl Ferret {
         let scores = rank::scores(&question, &texts);
         let mut best: Vec<usize> = (0..scores.len()).filter(|&i| scores[i] > 0.0).collect();
         best.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
-        best.truncate(PASSAGES);
+        best.truncate(self.0.shape.passages);
         best.sort_unstable(); // in the order of the page
         info!(tool = "read", passages = passages.len(), shown = best.len());
         if best.is_empty() {
@@ -190,7 +201,7 @@ impl Ferret {
 impl Ferret {
     async fn show(&self, found: &Found, now: i64) -> Reply {
         let mut out = String::new();
-        for hit in found.hits.iter().take(SHOWN) {
+        for hit in found.hits.iter().take(self.0.shape.results) {
             let id = self.0.store.link(&hit.url).await.map_err(internal)?;
             let host = hit.url.split('/').nth(2).unwrap_or_default().trim_start_matches("www.");
             let _ = writeln!(out, "r{id} {} ({host}) {}", hit.title, shorten(&hit.text, 180));
@@ -221,7 +232,7 @@ impl Ferret {
                 (it.store.link(&url).await.map_err(internal)?, url)
             }
         };
-        if let Some(page) = it.store.page(id, now() - PAGE_AGE).await.map_err(internal)? {
+        if let Some(page) = it.store.page(id, now() - it.shape.page_age).await.map_err(internal)? {
             return Ok((id, page));
         }
         let raw = it.fetcher.get(&url.parse().map_err(internal)?).await?;
@@ -278,6 +289,18 @@ impl Tokens {
         Ok(Self(Arc::new(all)))
     }
 
+    /// Adds one caller by the token itself; only its hash is kept.
+    pub fn with(self, name: &str, token: &str) -> anyhow::Result<Self> {
+        anyhow::ensure!(token.len() >= 16, "the token is shorter than 16 characters; try: openssl rand -hex 32");
+        let mut all = self.0.to_vec();
+        all.push((name.to_string(), Sha256::digest(token).into()));
+        Ok(Self(Arc::new(all)))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn who(&self, token: &str) -> Option<&str> {
         let hash: [u8; 32] = Sha256::digest(token).into();
         self.0.iter().filter(|(_, known)| bool::from(known.ct_eq(&hash))).map(|(name, _)| name.as_str()).next()
@@ -298,11 +321,16 @@ async fn guard(State(tokens): State<Tokens>, request: Request, next: Next) -> Re
 /// `/mcp` for agents, `/health` for monitoring. Without tokens everybody who reaches the port may use it.
 pub fn router(ferret: Ferret, tokens: Option<Tokens>, stop: CancellationToken) -> Router {
     // Plain requests and answers: no session to keep, so a restart loses nothing.
-    let config = StreamableHttpServerConfig::default()
+    let mut config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .with_max_request_body_bytes(64 << 10)
         .with_cancellation_token(stop);
+    // Only calls to localhost are answered, so that a web page cannot reach an open server through the browser of a person.
+    // With tokens a page gains nothing, and the server may have any name, such as that of its container.
+    if tokens.is_some() {
+        config = config.disable_allowed_hosts();
+    }
     let mcp = StreamableHttpService::new(move || Ok(ferret.clone()), LocalSessionManager::default().into(), config);
     let mut router = Router::new().route_service("/mcp", mcp);
     if let Some(tokens) = tokens {
@@ -328,6 +356,9 @@ mod tests {
         let tokens = Tokens::parse("# people\nresearcher:2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b\n").unwrap();
         assert_eq!(tokens.who("secret"), Some("researcher"));
         assert_eq!(tokens.who("Secret"), None);
+        let more = tokens.with("default", "0123456789abcdef").unwrap();
+        assert_eq!((more.who("0123456789abcdef"), more.who("secret")), (Some("default"), Some("researcher")));
+        assert!(Tokens::default().with("default", "short").is_err());
         for bad in ["", "x", "x:12", &format!("x:{}", "é".repeat(32))] {
             assert!(Tokens::parse(bad).is_err());
         }
