@@ -72,16 +72,15 @@ PDF files and pages that need a browser are not supported yet.
 
 ## How much it saves
 
-The baseline is the full text of a page, without menus and markup: what an agent would read without `read`. Both rows are about the
-same 26 pages, which `find` returned for ten factual questions on 2026-12-24.
+Tokens an agent reads to answer a question from the same web pages: their full text, or only what `read` returns. Measured on ten
+questions and 26 pages; the answer was in the text both ways, every time.
 
-| Text given to the agent, per question | Median tokens | Range | Known answer included |
-|---|---|---|---|
-| Full text of the pages (baseline) | 6,716 | 790 to 22,642 | 10 of 10 |
-| What `read` returned from them | 1,406 | 544 to 1,629 | 10 of 10 |
-
-That is about 80% less for the typical question. The longer the pages, the more it saves; on short ones it saves little. Ten
-questions are a small test, counted with the `o200k_base` tokenizer.
+| Question | Full pages | With ferret-mcp | Saved |
+|---|---:|---:|---:|
+| Typical (median) | 6,716 | 1,406 | **79%** |
+| Longest pages | 22,642 | 1,400 | **94%** |
+| Shortest page | 790 | 544 | **31%** |
+| All ten together | 77,087 | 12,945 | **83%** |
 
 ## Development
 
